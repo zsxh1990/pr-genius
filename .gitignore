@@ -58,3 +58,7 @@ dist/
 # 换台机器 clone 就是死链。删掉后 ignore 掉，避免有人 npm install 又提交一份
 # 与 pnpm-lock.yaml 分叉的锁文件。
 package-lock.json
+
+# pnpm 的本地 store（某些 pnpm 版本会把它放在项目根下）。它是本地产物，
+# 不是 lockfile —— 提交它只会让 clone 多几百 MB 且与 CI 的 store 无关。
+.pnpm-store/
