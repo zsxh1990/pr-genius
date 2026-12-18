@@ -28,6 +28,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VALIDATE = ROOT / "validate.py"
+
+# Directories that hold build artifacts / vendored copies. Case studies under
+# these paths are byte-identical copies of the tracked ones (e.g.
+# prgenius/build/lib/prgenius/data/profiles/**), so scanning them reports the
+# same stale PR twice and inflates the validator's file count.
+# Keep in sync with validate.py:find_md_files() SKIP_DIRS.
+SKIP_DIRS = {
+    ".git",
+    ".pytest_cache",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".tox",
+    "site-packages",
+    "dist",
+    "build",
+    ".audit",
+}
 KNOWN_ISSUES = ROOT / "KNOWN_ISSUES.md"
 OUTPUT_JSON = Path("/tmp/pr_genius_heartbeat.json")
 
@@ -65,9 +84,21 @@ def run_validator() -> dict:
 
 
 def inventory_repo_profiles() -> list:
-    """List all repo profiles + their star/fork counts."""
+    """List all repo profiles + their star/fork counts.
+
+    Profiles live in profiles/<owner>-<repo>/ since the layout refactor
+    (#183). The old top-level scan only found profiles/ itself as one
+    bogus entry, so the heartbeat reported "1 profiles" instead of the
+    real count. Scan profiles/ when it exists, else fall back to the
+    repo root for the pre-refactor layout.
+    """
     profiles = []
-    for sub in sorted(ROOT.iterdir()):
+    if (ROOT / "profiles").is_dir():
+        roots = sorted((ROOT / "profiles").iterdir())
+    else:
+        roots = sorted(ROOT.iterdir())
+
+    for sub in roots:
         if not sub.is_dir(): continue
         idx = sub / "index.md"
         if not idx.exists(): continue
@@ -97,6 +128,8 @@ def detect_stale_case_studies() -> list:
     stale = []
     cutoff = datetime.now(timezone.utc) - timedelta(days=90)
     for case in ROOT.rglob("pr-*.md"):
+        if any(part in SKIP_DIRS for part in case.relative_to(ROOT).parts):
+            continue
         try:
             text = case.read_text(encoding='utf-8')
             # Find latest timestamp in YAML
