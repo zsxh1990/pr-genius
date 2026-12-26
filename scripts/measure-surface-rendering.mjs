@@ -22,7 +22,7 @@
  *   exit 2  有面渲染为空（真正的空壳）
  *   exit 3  检查跑不起来（缺依赖）
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -134,20 +134,16 @@ const slots = {
     return () => {}
   },
 }
-const command = (name) => ({ action: (fn) => fn, option: undefined })
+const command = (_name) => ({ action: (fn) => fn, option: undefined })
 const logs = []
 const logger = {
   info: () => {},
   warn: (...a) => logs.push(['warn', a.join(' ')]),
   error: (...a) => logs.push(['error', a.join(' ')]),
 }
-let svc = null
 const ctx = {
   get: (n) => (n === 'slots' ? slots : n === 'command' ? command : undefined),
-  provide: (_n, s) => {
-    svc = s
-    return () => {}
-  },
+  provide: () => () => {},
   effect: (fns) => {
     if (Array.isArray(fns)) fns.forEach((f) => typeof f === 'function' && f())
     else if (typeof fns === 'function') fns()

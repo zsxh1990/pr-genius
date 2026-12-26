@@ -173,7 +173,7 @@ export function describeGhFailure(err, { repo, ref, path }) {
   }
 
   // spawn 没起来 —— 环境问题（gh 不在 PATH / 权限），不是「取不到」。
-  if (err?.code === 'ENOENT' || (err?.status == null && err?.syscall)) {
+  if (err?.code === 'ENOENT' || (err?.status === null && err?.syscall)) {
     parts.push(`gh 不可执行（${err.code ?? err.syscall}）`)
     return parts.join(' —— ')
   }

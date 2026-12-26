@@ -51,9 +51,29 @@ const PY_ENV = {
   PRGENIUS_REPO_ROOT: ROOT,
 }
 
+/**
+ * 解析可用的 Python 3 解释器。Windows 上 `python3` 常是 Microsoft Store 的
+ * 占位 stub（打印「Python 未安装」就退出），真解释器叫 `python` / `py -3`。
+ * 逐个真跑一次 `-c`，谁能跑出 3.x 就用谁 —— 不猜名字。
+ */
+function resolvePython(): string {
+  for (const cmd of ['python3', 'python']) {
+    try {
+      const out = execFileSync(cmd, ['-c', 'import sys; print(sys.version_info[0])'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15_000,
+      })
+      if (out.trim() === '3') return cmd
+    } catch { /* 试下一个 */ }
+  }
+  return 'python3'
+}
+const PYTHON = resolvePython()
+
 /** 直调 Python 引擎（不走 MCP）—— 与 MCP 路径交叉验证用的第二条真实路径。 */
 function pythonDirect(script: string): unknown {
-  const out = execFileSync('python3', ['-c', script], {
+  const out = execFileSync(PYTHON, ['-c', script], {
     cwd: ROOT,
     env: PY_ENV,
     encoding: 'utf8',
@@ -71,7 +91,7 @@ beforeAll(async () => {
   process.env.PRGENIUS_REPO_ROOT = ROOT
   invoker = createMcpInvoker({
     transport: 'stdio',
-    command: 'python3',
+    command: PYTHON,
     args: ['-m', 'prgenius.mcp'],
     url: 'http://127.0.0.1:1/mcp',
     timeoutMs: 120_000,

@@ -396,6 +396,29 @@ Five surfaces: sidebar footer action (dashboard), conversation tab, right-hand
 panel, `/prgenius` command, and settings. The dashboard surface shows knowledge
 base scale, install health, and your in-flight PRs.
 
+### Reporting a live-host test (#102)
+
+On a real host, the plugin can fill the issue's report template for you. Where
+your host exposes the cordis context (plugin console / devtools), run:
+
+```js
+ctx.get('prGenius').hostReport({
+  dshVersion: '<your DSH version>',
+  sdkVersion: '<your DSH / cordis SDK version>',
+  installPath: 'dsh plugin add', // or 'cordis.patch.yml'
+  hostType: 'web',
+})
+```
+
+It returns the exact [#102](https://github.com/zsxh1990/pr-genius/issues/102)
+template pre-filled from the registration report — which surfaces registered,
+the **verbatim** text of any host/guard refusal, and the command state — plus
+an appendix with the seats and candidates tried. Checkboxes reflect
+*registration*, not visual confirmation: eyeball the four surfaces and the
+`/pr-genius` output, correct the template, and paste it into the issue.
+Versions matter: the pinned SDK and upstream master disagree on the slot
+catalog, so a report without a version string is hard to act on.
+
 > **Compatibility.** Verified for TypeScript compilation, unit tests and static
 > contract conformance. Fixes shipped since 2.1.5 have **not** been re-verified
 > in a host, and the version matrix in

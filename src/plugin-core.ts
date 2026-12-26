@@ -15,7 +15,10 @@
  * 那两个类型只以 `import type` 引入 —— 类型在编译期擦除，不会进 bundle。
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { formatHostReport, type HostReportEnv } from './ui/host-report.ts'
 import { planRegistrations, SURFACE_IDS, SURFACE_PLAN } from './ui/surfaces.ts'
+
+export { formatHostReport, type HostReportEnv } from './ui/host-report.ts'
 // 导入 client 层是让它进 bundle 的唯一途径 —— 此前它只是躺在 src/client/ 里
 // 未被引用，所以 tsc 通过、bundle 里却没有它（issue #90）。
 import { surfaceComponents, type AdvisorFace } from './client/AdvisorPanel.tsx'
@@ -84,6 +87,11 @@ export interface SurfaceReportEntry {
   unknownToTable?: string[]
   /** key 我们认识，但宿主拒绝了。 */
   hostRefused?: string[]
+  /**
+   * 宿主拒绝的**原文**（issue #102 (b) 要 exact text）。hostRefused 只记 key，
+   * 维护者分不清是 guard 的 denyRead 还是 seat 不存在 —— 原文才分得清。
+   */
+  refusals?: Array<{ slot: string; error: string }>
 }
 
 export interface SurfaceReport {
@@ -101,6 +109,11 @@ export interface PrGeniusService {
   readonly kb: KbLayout
   /** 运行时形态描述（纯函数，无副作用）。 */
   describe(): PrGeniusRuntimeInfo
+  /**
+   * 生成 issue #102 的真机测试报告（模板逐字一致 + 注册明细附录）。
+   * 测试者在真宿主里调它、整段贴回 issue；env 补插件探测不到的版本号等。
+   */
+  hostReport(env?: HostReportEnv): string
   /**
    * 调用 Python FastMCP 工具（analyze_pr / coach_pr / maintainer_view / ...）。
    * 工具名与参数原样透传 prgenius/src/prgenius/mcp.py，TS 不做任何再加工。
@@ -150,6 +163,9 @@ export function createPrGeniusService(deps: PrGeniusServiceDeps): PrGeniusServic
         surfaces: getSurfaceReport ? getSurfaceReport() : null,
       }
     },
+    hostReport(env: HostReportEnv = {}) {
+      return formatHostReport(getSurfaceReport ? getSurfaceReport() : null, env, version)
+    },
     callTool(tool: string, args: Record<string, unknown> = {}) {
       return invoker.callTool(tool, args)
     },
@@ -176,10 +192,10 @@ export function createPrGeniusService(deps: PrGeniusServiceDeps): PrGeniusServic
  * 退化为直读 —— 否则 mock 里的字面量属性读不到。真 guard 下直读会抛，那是要
  * 避免的路径；mock 退化只为测试可跑，不是给真宿主的第二条路。
  */
-export function optionalService<T>(ctx: object, name: string): T | undefined {
+export function optionalService<T>(ctx: object, serviceName: string): T | undefined {
   const get = (ctx as { get?: (n: string) => unknown }).get
-  if (typeof get === 'function') return get.call(ctx, name) as T | undefined
-  return (ctx as Record<string, unknown>)[name] as T | undefined
+  if (typeof get === 'function') return get.call(ctx, serviceName) as T | undefined
+  return (ctx as Record<string, unknown>)[serviceName] as T | undefined
 }
 
 /** apply() 只用到的三个日志口 —— 兜底实现要满足的最小面。 */
@@ -211,17 +227,17 @@ type Logger = {
  *   - guard facade：has 陷阱答 `declared.has(prop)` → false，**且不抛**。
  * 所以 true 才读，false 就降级到 console 兜底 —— 日志缺失绝不让 apply() 崩掉。
  */
-export function resolveLogger(ctx: object, name: string): Logger {
+export function resolveLogger(ctx: object, serviceName: string): Logger {
   // 普通 cordis Context：logger 是 Context 的自有属性，可安全直读。
   if (Reflect.has(ctx, 'logger')) {
     const maybe = (ctx as { logger?: (n: string) => Logger }).logger
-    if (typeof maybe === 'function') return maybe.call(ctx, name)
+    if (typeof maybe === 'function') return maybe.call(ctx, serviceName)
   }
   // 宿主若把 logger 注册成服务（可选，当前上游没有），ctx.get 能拿到。
   const viaGet = optionalService<unknown>(ctx, 'logger')
-  if (typeof viaGet === 'function') return (viaGet as (n: string) => Logger).call(ctx, name)
+  if (typeof viaGet === 'function') return (viaGet as (n: string) => Logger).call(ctx, serviceName)
   // DSH guard facade 上 logger 取不到 —— 用 console 兜底，不空转、更不抛。
-  const tag = `[${name}]`
+  const tag = `[${serviceName}]`
   return {
     info: (...args: unknown[]) => console.info(tag, ...args),
     warn: (...args: unknown[]) => console.warn(tag, ...args),
@@ -281,25 +297,49 @@ export function applyWith(ctx: Context, config: Config, runtime: PluginRuntime):
     }
   >(ctx, 'command')
   if (typeof commandService === 'function') {
-    const cmd = commandService(SURFACE_IDS.command)
-    cmd.action?.(() => {
-      // 快查弹窗：不离开聊天就得到「能不能提 PR」的结论 + 阻塞项。
-      // 分析逻辑在 Python 侧（coach_pr），TS 只透传 —— 见架构约束注释。
-      void service
-        .callTool('coach_pr', { title: '', body: '', repo: '' })
-        .then(
-          (verdict: unknown) =>
-            logger.info('[%s] %s', SURFACE_IDS.command, JSON.stringify(verdict).slice(0, 400)),
-          (err: unknown) => logger.error('[%s] failed: %s', SURFACE_IDS.command, String(err)),
-        )
-    })
-    surfaceDisposers.push(() => logger.info('command %s unregistered', SURFACE_IDS.command))
-    surfaceReport.registered.push({
-      id: SURFACE_IDS.command,
-      registered: true,
-      seat: 'ctx.command',
-    })
-    logger.info('surface ready: %s (slash command)', SURFACE_IDS.command)
+    try {
+      const cmd = commandService(SURFACE_IDS.command)
+      // action 挂不上就不是注册成功 —— 报 registered 却没有任何输出点，
+      // 正是「宁缺勿假」要挡的假注册（#102 (c) 的 silence 形状之一）。
+      if (typeof cmd?.action !== 'function') {
+        throw new Error('command service returned no action() attachment point')
+      }
+      cmd.action(async () => {
+        // 快查弹窗：不离开聊天就得到「能不能提 PR」的结论 + 阻塞项。
+        // 分析逻辑在 Python 侧（coach_pr），TS 只透传 —— 见架构约束注释。
+        //
+        // 返回值**必须**是结论文本：cordis 命令面把 action 的返回值当输出，
+        // 只记日志不返回（旧写法）在用户侧就是 silence —— #102 (c) 问的正是
+        // 「有没有任何输出」。失败也返回文本，不抛：抛错在有些宿主里同样是静默。
+        try {
+          const verdict = await service.callTool('coach_pr', { title: '', body: '', repo: '' })
+          const text = JSON.stringify(verdict).slice(0, 400)
+          logger.info('[%s] %s', SURFACE_IDS.command, text)
+          return text
+        } catch (err) {
+          const text = `pr-genius: coach_pr failed: ${err instanceof Error ? err.message : String(err)}`
+          logger.error('[%s] failed: %s', SURFACE_IDS.command, String(err))
+          return text
+        }
+      })
+      surfaceDisposers.push(() => logger.info('command %s unregistered', SURFACE_IDS.command))
+      surfaceReport.registered.push({
+        id: SURFACE_IDS.command,
+        registered: true,
+        seat: 'ctx.command',
+      })
+      logger.info('surface ready: %s (slash command)', SURFACE_IDS.command)
+    } catch (err) {
+      // 宿主给了 command 服务却在注册时抛（guard 拒绝等）—— 记原文、降级，不崩。
+      const error = err instanceof Error ? err.message : String(err)
+      surfaceReport.failed.push({
+        id: SURFACE_IDS.command,
+        registered: false,
+        reason: error,
+        refusals: [{ slot: 'ctx.command', error }],
+      })
+      logger.warn('command surface not registered: %s', error)
+    }
   } else {
     surfaceReport.failed.push({
       id: SURFACE_IDS.command,
@@ -337,6 +377,7 @@ export function applyWith(ctx: Context, config: Config, runtime: PluginRuntime):
       let registered = false
       const unknownToTable: string[] = []
       const hostRefused: string[] = []
+      const refusals: Array<{ slot: string; error: string }> = []
       for (const key of candidates) {
         if (!key) continue
         try {
@@ -359,6 +400,8 @@ export function applyWith(ctx: Context, config: Config, runtime: PluginRuntime):
           break
         } catch (err) {
           hostRefused.push(key)
+          // 原文进结构化报告（#102 (b)）：日志会被刷走，describe() 不会。
+          refusals.push({ slot: key, error: err instanceof Error ? err.message : String(err) })
           logger.warn('surface %s: slot %s rejected by the host (%s); trying next candidate', surface.id, key, String(err))
         }
       }
@@ -381,6 +424,7 @@ export function applyWith(ctx: Context, config: Config, runtime: PluginRuntime):
           reason,
           unknownToTable,
           hostRefused,
+          ...(refusals.length > 0 ? { refusals } : {}),
         })
       }
     }
