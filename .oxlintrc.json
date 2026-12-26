@@ -5,7 +5,8 @@
   "rules": {
     "no-unused-vars": "warn",
     "no-console": "off",
-    "eqeqeq": "error"
+    "eqeqeq": "error",
+    "no-underscore-dangle": ["error", { "allow": ["__PRGENIUS_VERSION__"] }]
   },
   "ignorePatterns": ["node_modules", "dist"]
 }

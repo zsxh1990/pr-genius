@@ -48,6 +48,8 @@ export const provide = 'prGenius'
 
 export {
   createPrGeniusService,
+  formatHostReport,
+  type HostReportEnv,
   type PrGeniusRuntimeInfo,
   type PrGeniusService,
   type PrGeniusServiceDeps,

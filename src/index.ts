@@ -56,6 +56,8 @@ export const provide = 'prGenius'
 // 共用核心的对外形状 —— 测试与下游经本模块（宿主半边）读它们。
 export {
   createPrGeniusService,
+  formatHostReport,
+  type HostReportEnv,
   type PrGeniusRuntimeInfo,
   type PrGeniusService,
   type PrGeniusServiceDeps,

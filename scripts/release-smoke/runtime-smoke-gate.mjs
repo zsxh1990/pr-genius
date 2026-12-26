@@ -41,8 +41,7 @@
  * 退出码：0 = 声明站得住；1 = 站不住（有 FAIL）；2 = 无法验证（权威 catalog 不可得）。
  */
 import { execFileSync, execSync } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -149,13 +148,6 @@ function makeGuardedHost({ services = {} } = {}) {
   const getLog = []
   const serviceTable = services // 活引用：构造后仍可填（slots 服务要记账到 calls）
   const calls = { inject: [], register: [], provide: [], effect: [], warn: [], info: [], error: [] }
-  const logger = {
-    info: (...a) => calls.info.push(a.map(String).join(' ')),
-    warn: (...a) => calls.warn.push(a.map(String).join(' ')),
-    error: (...a) => calls.error.push(a.map(String).join(' ')),
-    debug: () => {},
-    trace: () => {},
-  }
   const denyRead = (prop, present) => {
     if (present) {
       throw new Error(
@@ -624,11 +616,16 @@ if (SKIP_PACK) {
     execSync('npm run build', { cwd: REPO_ROOT, stdio: 'pipe' })
     report.artifactBuiltByGate = true
   }
-  const packOut = execFileSync('npm', ['pack', '--pack-destination', workDir, '--json'], {
+  // Windows 上 npm 是 npm.cmd shim：execFileSync 不带 shell 会 ENOENT；带 shell
+  // 时空格参数必须自己加引号（cmd.exe 不按 argv 传参）。POSIX 保持原样。
+  const isWin = process.platform === 'win32'
+  const packArgs = ['pack', '--pack-destination', workDir, '--json']
+  const packOut = execFileSync('npm', isWin ? packArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)) : packArgs, {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 180_000,
+    shell: isWin,
   })
   const packInfo = JSON.parse(packOut)
   const packed = packInfo[0] ?? packInfo
@@ -638,7 +635,10 @@ if (SKIP_PACK) {
 
   extractRoot = join(workDir, 'extract')
   mkdirSync(extractRoot, { recursive: true })
-  execFileSync('tar', ['-xzf', tarballPath, '-C', extractRoot], { stdio: 'pipe' })
+  // 相对路径 + cwd：Git Bash 的 GNU tar 会把 `C:\…` 里的冒号当远程主机
+  // （"Cannot connect to C: resolve failed"）。不带盘符就没有这个歧义，
+  // Windows bsdtar 与 POSIX tar 都认。
+  execFileSync('tar', ['-xzf', packed.filename, '-C', 'extract'], { cwd: workDir, stdio: 'pipe' })
   const pkgDir = join(extractRoot, 'package')
   // 宿主提供 peer 依赖（react / react-dom / cordis），所以产物把它们 external 了
   // —— 内联 React 会让带自己 React 的宿主 hooks 崩（issue #101）。gate 模拟宿主：
@@ -646,7 +646,9 @@ if (SKIP_PACK) {
   // 不是把 React 重新打进产物 —— 那正是 #101 的修法要避开的。
   const peersDir = join(pkgDir, 'node_modules')
   try {
-    execFileSync('ln', ['-s', join(REPO_ROOT, 'node_modules'), peersDir], { stdio: 'pipe' })
+    // junction 在 Windows 上无需管理员权限、不需要 ln.exe；POSIX 上 type 被忽略，
+    // 等价于普通 symlink。跨平台同一行，不再依赖 Git Bash 的 ln。
+    symlinkSync(join(REPO_ROOT, 'node_modules'), peersDir, 'junction')
     console.log(`      · host peers provided via symlink → node_modules (react external, issue #101)`)
   } catch (err) {
     console.log(`      · WARN: could not link host node_modules: ${err && err.message}`)
@@ -685,11 +687,9 @@ const artifactUrl = pathToFileURL(artifactEntry).href
 // 3. 调 apply()，带 slots 的宿主 ─────────────────────────────────────────
 console.log(`\n[3/5] 调 apply() —— 宿主提供 slots 服务 …`)
 const withSlots = makeRecordingHost({ withSlots: true })
-let exportsBefore = []
 let applyError = null
 try {
-  const r = await runApply(artifactUrl, withSlots)
-  exportsBefore = r.exportsBefore
+  await runApply(artifactUrl, withSlots)
 } catch (err) {
   applyError = String(err && err.stack ? err.stack : err)
   report.findings.push(makeFinding(

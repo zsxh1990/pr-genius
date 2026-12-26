@@ -131,7 +131,7 @@ if (existsSync(FIXTURE)) {
 // 8 个 key 而没人发现（92 vs 100）。现在它们出自同一次 parse：keys 数为 N，两边
 // 就都是 N，`CATALOG_PROVENANCE.keyCount` 也写 N —— 数字再对不上就没有来源了。
 const SRC = join(ROOT, 'src', 'ui', 'slot-catalog.ts')
-function regenerateSource(keys, shaHex, srcText) {
+function regenerateSource(allKeys, shaHex, srcText) {
   // 用索引定位而不是正则：声明行里的 `readonly string[]` 含 `[]`，当正则用会
   // 被当成字符类（第一版就是这么没匹配上的）。
   const head = 'export const CONFIRMED_SLOT_KEYS: readonly string[] = ['
@@ -139,19 +139,19 @@ function regenerateSource(keys, shaHex, srcText) {
   if (at < 0) return { ok: false, why: 'CONFIRMED_SLOT_KEYS declaration not found' }
   const close = srcText.indexOf('\n]', at)
   if (close < 0) return { ok: false, why: 'CONFIRMED_SLOT_KEYS block is not closed' }
-  const sorted = [...keys].sort()
+  const sorted = [...allKeys].sort()
   const body = sorted.map((k) => `  '${k}',`).join('\n')
   let out = srcText.slice(0, at) + head + '\n' + body + srcText.slice(close)
   out = out
     .replace(/blobSha: '[^']*'/, `blobSha: '${shaHex}'`)
-    .replace(/keyCount: \d+/, `keyCount: ${keys.length}`)
+    .replace(/keyCount: \d+/, `keyCount: ${allKeys.length}`)
   // `fetchedAt` 记的是「我们哪天抓的」，不是上游的内容。内容没变就别动它 ——
   // 否则每天跑一次就有一天的 diff，git 历史全是噪音，而且会让下面的比较
   // 在没有任何真实漂移时也报 drift（issue: verify_claims 每天必红）。
   const now = new Date().toISOString().slice(0, 10)
   const contentChanged = normalizeForCompare(out) !== normalizeForCompare(srcText)
   if (contentChanged) out = out.replace(/fetchedAt: '[^']*'/, `fetchedAt: '${now}'`)
-  return { ok: true, text: out, count: keys.length }
+  return { ok: true, text: out, count: allKeys.length }
 }
 
 /**

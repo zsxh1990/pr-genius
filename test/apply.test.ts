@@ -92,9 +92,12 @@ describe('apply() lifecycle', () => {
   it('is idempotent across load/unload cycles', async () => {
     const ctx = new Context()
     for (let i = 0; i < 3; i++) {
+      // 每一轮必须完整完成再进下一轮：不可并行（idempotency 靠顺序加载/卸载）。
       const fiber = ctx.plugin(prGenius, parseConfig({}))
+      // eslint-disable-next-line no-await-in-loop
       await fiber
       assert.ok(ctx.get('prGenius') !== undefined, `cycle ${i}: service registered`)
+      // eslint-disable-next-line no-await-in-loop
       await fiber.dispose()
       assert.equal(ctx.get('prGenius'), undefined, `cycle ${i}: service removed`)
     }

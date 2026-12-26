@@ -62,6 +62,8 @@ describe('the shipped client artifact matches what DSH loads', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 180_000,
       env: { ...process.env, npm_config_ignore_scripts: 'true' },
+      // Windows 上 npm 是 npm.cmd shim，execFileSync 不带 shell 会 ENOENT。
+      shell: process.platform === 'win32',
     })
     const report = JSON.parse(out)
     const files: string[] = (report[0]?.files ?? []).map((f: { path: string }) => f.path)

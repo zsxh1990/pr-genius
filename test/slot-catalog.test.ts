@@ -30,7 +30,9 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const CATALOG_PATH = join(HERE, 'fixtures', 'dsh-slot-catalog.ts')
 
 // ── 从上游 bytes 解析权威集合（唯一允许的 allowed 来源）──────────────────
-const catalogText = readFileSync(CATALOG_PATH, 'utf8')
+// 行 endings 归一化：git autocrlf 在 Windows 上把 fixture  checkout 成 CRLF，
+// 下面的按行 split 会一个 entry 都切不出来（0 !== 105 的假红）。解析前先归一。
+const catalogText = readFileSync(CATALOG_PATH, 'utf8').replace(/\r\n/g, '\n')
 
 interface CatalogEntry {
   key: string
